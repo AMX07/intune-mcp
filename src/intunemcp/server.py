@@ -16,7 +16,7 @@ mcp = FastMCP(
 )
 
 # Register all tools, resources, and prompts
-from intunemcp.tools import users, devices, groups, signin  # noqa: E402
+from intunemcp.tools import users, devices, groups, signin, compliance, policies, apps  # noqa: E402
 from intunemcp.resources import info  # noqa: E402
 from intunemcp.prompts import workflows  # noqa: E402
 
@@ -24,6 +24,9 @@ users.register(mcp)
 devices.register(mcp)
 groups.register(mcp)
 signin.register(mcp)
+compliance.register(mcp)
+policies.register(mcp)
+apps.register(mcp)
 info.register(mcp)
 workflows.register(mcp)
 

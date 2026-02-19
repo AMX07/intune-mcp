@@ -41,22 +41,23 @@ def register(mcp) -> None:
                     "purpose": "Read sign-in logs (requires Entra ID P1/P2 license)",
                     "usedBy": ["get_signin_logs"],
                 },
-            ],
-            "optional_future": [
                 {
                     "permission": "DeviceManagementConfiguration.Read.All",
                     "type": "Application",
                     "purpose": "Read compliance policies and device configurations",
+                    "usedBy": ["get_compliance_policies", "get_device_configurations"],
                 },
                 {
                     "permission": "Policy.Read.All",
                     "type": "Application",
                     "purpose": "Read conditional access policies",
+                    "usedBy": ["get_conditional_access_policies"],
                 },
                 {
                     "permission": "DeviceManagementApps.Read.All",
                     "type": "Application",
                     "purpose": "Read managed application inventory",
+                    "usedBy": ["get_managed_apps"],
                 },
             ],
             "notes": [
@@ -112,6 +113,30 @@ def register(mcp) -> None:
                     "description": "List all groups a user belongs to",
                     "inputs": ["user_search_term"],
                     "returns": "Group membership list with group details",
+                },
+                {
+                    "name": "get_compliance_policies",
+                    "description": "List Intune device compliance policies",
+                    "inputs": ["policy_name", "max_results"],
+                    "returns": "Compliance policy list with type, version, and timestamps",
+                },
+                {
+                    "name": "get_device_configurations",
+                    "description": "List Intune device configuration profiles",
+                    "inputs": ["config_name", "max_results"],
+                    "returns": "Configuration profile list with type, version, and timestamps",
+                },
+                {
+                    "name": "get_conditional_access_policies",
+                    "description": "List Entra ID conditional access policies",
+                    "inputs": ["policy_name", "max_results"],
+                    "returns": "Conditional access policies with conditions and grant controls",
+                },
+                {
+                    "name": "get_managed_apps",
+                    "description": "List Intune-managed applications",
+                    "inputs": ["app_name", "max_results"],
+                    "returns": "Managed app list with publisher, type, and publishing state",
                 },
             ],
             "resources": [
