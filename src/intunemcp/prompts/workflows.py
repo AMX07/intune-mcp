@@ -20,23 +20,28 @@ def register(mcp) -> None:
             base.UserMessage(
                 f"""Investigate the compliance status of device "{device_name}" using the following steps:
 
-1. **Find the device owner**: Use get_user_devices with the device name to locate the device
-   and identify its owner. Try searching with the device name as the user search term first.
-   If that doesn't work, ask me for the user's name.
+1. **Find the device**: Use get_device_by_name with the device name to locate the device
+   directly. This returns device details, assigned user, management agent, encryption status,
+   and registration state. If multiple devices match, ask me to narrow down.
 
 2. **Review device details**: From the device results, examine:
    - complianceState (compliant, noncompliant, unknown, etc.)
    - lastSyncDateTime (is it recent or stale?)
    - operatingSystem and osVersion (is the OS up to date?)
-   - managementState (is it properly managed?)
+   - managementState and managementAgent (is it properly managed? co-managed?)
+   - isEncrypted (is BitLocker/FileVault enabled?)
 
 3. **Check the user's other devices**: Look at all devices for the same user
-   (use operating_system="all") to see if this is an isolated issue or a pattern.
+   (use get_user_devices with operating_system="all") to see if this is an isolated issue or a pattern.
 
-4. **Summarize findings**: Provide a clear summary including:
+4. **Check installed applications** (optional): If software compliance is a concern,
+   use get_device_detected_apps to see what applications are installed on the device.
+
+5. **Summarize findings**: Provide a clear summary including:
    - Current compliance state and what it means
    - How recently the device synced with Intune
    - Whether the OS version appears current
+   - Management agent and encryption status
    - Any concerns or recommended actions
    - Whether other devices for this user show similar issues"""
             )

@@ -24,7 +24,7 @@ def register(mcp) -> None:
                     "permission": "DeviceManagementManagedDevices.Read.All",
                     "type": "Application",
                     "purpose": "Read Intune-managed device inventory and compliance state",
-                    "usedBy": ["get_user_devices"],
+                    "usedBy": ["get_user_devices", "get_device_by_name", "get_device_detected_apps"],
                 },
                 {
                     "permission": "Directory.Read.All",
@@ -90,6 +90,18 @@ def register(mcp) -> None:
                     "description": "List Intune-managed devices for a user",
                     "inputs": ["user_search_term", "operating_system"],
                     "returns": "Device inventory with compliance and sync status",
+                },
+                {
+                    "name": "get_device_by_name",
+                    "description": "Look up Intune-managed devices by device name",
+                    "inputs": ["device_name", "max_results"],
+                    "returns": "Device details with management agent, encryption, and registration state",
+                },
+                {
+                    "name": "get_device_detected_apps",
+                    "description": "List detected/discovered apps installed on a specific device",
+                    "inputs": ["device_name", "device_id", "app_name", "max_results"],
+                    "returns": "Detected app list with version, platform, publisher, and size",
                 },
                 {
                     "name": "get_group_members",

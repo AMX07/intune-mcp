@@ -1,8 +1,86 @@
 # Intune MCP Server
 
-A read-only [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server for Microsoft Intune and Entra ID. Exposes user profiles, device inventory, group memberships, sign-in logs, compliance policies, device configurations, conditional access policies, and managed apps from Microsoft Graph API as MCP tools, resources, and prompts.
+A read-only [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server for Microsoft Intune and Entra ID, built on the **Microsoft Graph SDK** — the same fluent API surface used by the [.NET Microsoft Graph SDK](https://learn.microsoft.com/en-us/graph/sdks/sdks-overview). Exposes user profiles, device inventory, group memberships, sign-in logs, compliance policies, device configurations, conditional access policies, and managed apps as MCP tools, resources, and prompts.
 
 All operations are **read-only** — no data is modified in your tenant.
+
+## Microsoft Graph API Integration
+
+This project is a practical demonstration of building on the Microsoft Graph platform — the unified API behind Microsoft 365, Intune, and Entra ID. The Python `msgraph-sdk` used here shares the same Kiota-generated, fluent request-builder pattern as the .NET `Microsoft.Graph` SDK, so the query construction, OData filtering, and response handling translate directly between languages.
+
+### Graph SDK Fluent API
+
+Every tool in this server exercises the Graph SDK's fluent builder chain — the same pattern used in .NET's `GraphServiceClient`:
+
+```python
+# Python (this project)
+result = await client.device_management.managed_devices.get(request_configuration=config)
+
+# Equivalent .NET
+var result = await client.DeviceManagement.ManagedDevices.GetAsync(config);
+```
+
+Request configuration follows the builder pattern for query parameters (`$filter`, `$select`, `$top`, `$orderby`):
+
+```python
+query_params = ManagedDevicesRequestBuilder.ManagedDevicesRequestBuilderGetQueryParameters(
+    filter="startswith(deviceName, 'WINX')",
+    select=["id", "deviceName", "operatingSystem", "complianceState", ...],
+    top=10,
+    orderby=["deviceName"],
+)
+config = RequestConfiguration(query_parameters=query_params)
+```
+
+### OData Query Patterns
+
+The server constructs OData queries across every major Graph endpoint:
+
+| Pattern | Example | Used In |
+|---------|---------|---------|
+| `$filter` with `startswith()` | `startswith(displayName, 'john')` | User search, device lookup, group search |
+| `$filter` with `eq` | `operatingSystem eq 'Windows'` | Device filtering by OS |
+| `$filter` with date ranges | `createdDateTime ge 2025-03-01T00:00:00Z` | Sign-in log queries |
+| `$filter` compound expressions | `userPrincipalName eq '...' and status/errorCode eq 0` | Sign-in logs with status filter |
+| `$select` | 18+ field projections per endpoint | All tools — reduces payload size |
+| `$top` / `$orderby` | `top=50, orderby=["createdDateTime desc"]` | Pagination and sorting |
+| `$expand` | Nested object expansion | Conditional access policy conditions |
+
+### Client Credentials Flow (Application Permissions)
+
+Authentication uses the `ClientSecretCredential` from `azure-identity` — the same MSAL-backed credential class available in .NET's `Azure.Identity`:
+
+```python
+credential = ClientSecretCredential(
+    tenant_id=AZURE_TENANT_ID,
+    client_id=AZURE_CLIENT_ID,
+    client_secret=AZURE_CLIENT_SECRET,
+)
+client = GraphServiceClient(credentials=credential, scopes=["https://graph.microsoft.com/.default"])
+```
+
+The Graph client is managed as a singleton to reuse token caches and HTTP connections across requests.
+
+### Graph Endpoints Covered
+
+| Endpoint | Operations |
+|----------|-----------|
+| `/users` | Search by displayName, UPN, or mail with OData `$filter` |
+| `/users/{id}/memberOf` | Enumerate group memberships, filter by `#microsoft.graph.group` OData type |
+| `/deviceManagement/managedDevices` | Inventory with OS filter, compliance state, encryption status, management agent |
+| `/deviceManagement/managedDevices/{id}/detectedApps` | Discovered software on a specific device |
+| `/groups` and `/groups/{id}/members` | Group search and member enumeration with pagination |
+| `/auditLogs/signIns` | Sign-in history with date range, status, and user filters |
+| `/deviceManagement/deviceCompliancePolicies` | Compliance rules (OS version, encryption, password complexity) |
+| `/deviceManagement/deviceConfigurations` | Configuration profiles (Wi-Fi, VPN, email, restrictions) |
+| `/identity/conditionalAccess/policies` | Conditional access rules (MFA, device compliance, risk-based) |
+| `/deviceAppManagement/mobileApps` | Managed app inventory (iOS store, Win32, MSI, web apps) |
+
+### Error Handling and Observability
+
+- Graph API errors are classified (authorization failures vs. transient errors) with specific guidance on missing permissions
+- Every API call is timed and logged with operation name, endpoint, parameters, and duration via a rotating file logger
+- Null-safe response handling throughout — Graph responses with missing fields never cause crashes
 
 ## Prerequisites
 
@@ -16,7 +94,7 @@ All operations are **read-only** — no data is modified in your tenant.
 ### 1. Clone and install
 
 ```bash
-git clone git@bitbucket.org:indianafarmbureau/intune-mcp.git
+git clone <repo-url>
 cd intune-mcp
 uv sync
 ```
@@ -29,7 +107,7 @@ Create a `.env` file in the project root:
 AZURE_CLIENT_ID=<your-app-client-id>
 AZURE_TENANT_ID=<your-tenant-id>
 AZURE_CLIENT_SECRET=<your-client-secret>
-LOG_FILE_PATH=./api_requests.log    # optional, defaults to ./api_requests.log
+LOG_FILE_PATH=./api_requests.log    # optional
 ```
 
 ### 3. Run the server
@@ -68,12 +146,12 @@ npx @modelcontextprotocol/inspector uv run intunemcp
 
 ## Permissions
 
-The server uses application permissions (client credentials flow). Register an app in Azure Portal and grant admin consent for the following:
+The server uses **application permissions** (client credentials flow). Register an app in Azure Portal and grant admin consent for:
 
 | Permission | Type | Purpose |
 |---|---|---|
 | `User.Read.All` | Application | Search and read user profiles |
-| `DeviceManagementManagedDevices.Read.All` | Application | Read Intune device inventory and compliance |
+| `DeviceManagementManagedDevices.Read.All` | Application | Read Intune device inventory, compliance, and detected apps |
 | `Directory.Read.All` | Application | Read group memberships and directory objects |
 | `AuditLog.Read.All` | Application | Read sign-in logs (requires P1/P2 license) |
 | `DeviceManagementConfiguration.Read.All` | Application | Read compliance policies and device configurations |
@@ -94,90 +172,21 @@ The server uses application permissions (client credentials flow). Register an a
 
 All tools are annotated as read-only, non-destructive, and idempotent.
 
-### get_user_profile
-
-Search for users by display name, email, or UPN (partial match).
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `search_term` | string | required | Partial name, email, or UPN (e.g., "john", "john.doe") |
-
-### get_user_devices
-
-Find Intune-managed devices for a user. If multiple users match, returns the list to narrow down.
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `user_search_term` | string | required | Partial name or email |
-| `operating_system` | string | `"Windows"` | Filter: "Windows", "iOS", "Android", "macOS", or "all" |
-
-### get_group_members
-
-List user members of an Entra ID group by searching its name.
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `group_search_term` | string | required | Partial group name (e.g., "engineering") |
-| `max_members` | int | `100` | Maximum members to return (1-999) |
-
-### get_signin_logs
-
-Retrieve sign-in history for a user, including device and location details. Requires `AuditLog.Read.All`.
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `user_search_term` | string | required | Partial name or email |
-| `days_back` | int | `7` | Days of history (1-30) |
-| `successful_only` | bool | `true` | Only include successful sign-ins |
-| `max_results` | int | `100` | Maximum records (1-1000) |
-
-### get_user_group_memberships
-
-List all Entra ID groups a user belongs to (inverse of get_group_members).
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `user_search_term` | string | required | Partial name or email |
-
-### get_compliance_policies
-
-List Intune device compliance policies. These define rules devices must meet (minimum OS version, encryption, password complexity, etc.).
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `policy_name` | string | `""` | Optional partial name filter (e.g., "Windows", "iOS"). Empty for all. |
-| `max_results` | int | `50` | Maximum policies to return (1-200) |
-
-### get_device_configurations
-
-List Intune device configuration profiles. These push settings to devices (Wi-Fi, VPN, email, restrictions, etc.).
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `config_name` | string | `""` | Optional partial name filter (e.g., "Wi-Fi", "VPN"). Empty for all. |
-| `max_results` | int | `50` | Maximum configurations to return (1-200) |
-
-### get_conditional_access_policies
-
-List Entra ID conditional access policies. These control how and when users can access cloud apps (require MFA, block risky sign-ins, require compliant devices, etc.).
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `policy_name` | string | `""` | Optional partial name filter (e.g., "MFA", "Block"). Empty for all. |
-| `max_results` | int | `50` | Maximum policies to return (1-200) |
-
-### get_managed_apps
-
-List Intune-managed applications, including type (iOS store app, Windows MSI, web app), publisher, and publishing state.
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `app_name` | string | `""` | Optional partial name filter (e.g., "Teams", "Outlook"). Empty for all. |
-| `max_results` | int | `50` | Maximum apps to return (1-200) |
+| Tool | Description | Key Parameters |
+|------|-------------|----------------|
+| `get_user_profile` | Search users by display name, email, or UPN | `search_term` |
+| `get_user_devices` | Find Intune-managed devices for a user | `user_search_term`, `operating_system` |
+| `get_device_by_name` | Look up devices by name with extended details | `device_name`, `max_results` |
+| `get_device_detected_apps` | List discovered apps installed on a device | `device_name` or `device_id`, `app_name` |
+| `get_group_members` | List members of an Entra ID group | `group_search_term`, `max_members` |
+| `get_signin_logs` | Retrieve sign-in history with device/location details | `user_search_term`, `days_back` |
+| `get_user_group_memberships` | List all groups a user belongs to | `user_search_term` |
+| `get_compliance_policies` | List device compliance policies | `policy_name` |
+| `get_device_configurations` | List device configuration profiles | `config_name` |
+| `get_conditional_access_policies` | List conditional access policies | `policy_name` |
+| `get_managed_apps` | List managed applications | `app_name` |
 
 ## Resources
-
-Resources are passive data sources accessible without tool invocation.
 
 | URI | Description |
 |---|---|
@@ -186,71 +195,49 @@ Resources are passive data sources accessible without tool invocation.
 
 ## Prompts
 
-Prompts are workflow templates that guide multi-step investigations. Select them from your MCP client's prompt picker.
+Workflow templates that guide multi-step investigations:
 
-### investigate_device_compliance
+| Prompt | Description |
+|--------|-------------|
+| `investigate_device_compliance` | Device compliance investigation: find device, check compliance state, review sync timing, check user's other devices |
+| `audit_user_access` | Comprehensive user access audit: profile, group memberships, devices, sign-in activity, anomaly detection |
+| `investigate_signin_anomalies` | 30-day sign-in anomaly investigation: geographic anomalies, impossible travel, unknown devices, failed attempt clusters |
 
-Guides through a device compliance investigation: find device, check compliance state, review sync timing, check the user's other devices, and summarize findings.
-
-| Argument | Description |
-|---|---|
-| `device_name` | Name or partial name of the device |
-
-### audit_user_access
-
-Comprehensive user access audit: profile lookup, group memberships, device inventory, sign-in activity (including failures), anomaly detection, and risk assessment.
-
-| Argument | Description |
-|---|---|
-| `user_name` | Name or partial name of the user |
-| `days_back` | Days of sign-in history to review (default: "7") |
-
-### investigate_signin_anomalies
-
-30-day sign-in anomaly investigation: collect all sign-ins (including failures), cross-reference with known devices, identify geographic anomalies / impossible travel / unknown devices / failed attempt clusters, and produce a risk assessment.
-
-| Argument | Description |
-|---|---|
-| `user_name` | Name or partial name of the user |
-
-## Project Structure
+## Architecture
 
 ```
 intune-mcp/
 ├── pyproject.toml
 ├── src/
 │   └── intunemcp/
-│       ├── __init__.py
-│       ├── server.py           # FastMCP init, registers all components, main()
-│       ├── config.py           # Env loading, logging, Azure credential validation
-│       ├── graph_client.py     # GraphServiceClient singleton
+│       ├── server.py           # FastMCP init, registers all components
+│       ├── config.py           # Env loading, Azure credential validation
+│       ├── graph_client.py     # GraphServiceClient singleton (ClientSecretCredential)
 │       ├── helpers/
-│       │   ├── search.py       # search_users(), search_groups()
-│       │   ├── serializers.py  # serialize_user()
-│       │   └── api_logger.py   # log_api_request(), rotating file handler
-│       ├── tools/
-│       │   ├── users.py        # get_user_profile, get_user_group_memberships
-│       │   ├── devices.py      # get_user_devices
-│       │   ├── groups.py       # get_group_members
-│       │   ├── signin.py       # get_signin_logs
-│       │   ├── compliance.py   # get_compliance_policies, get_device_configurations
-│       │   ├── policies.py     # get_conditional_access_policies
-│       │   └── apps.py         # get_managed_apps
+│       │   ├── search.py       # Reusable Graph search helpers (users, groups)
+│       │   ├── serializers.py  # Response serialization
+│       │   └── api_logger.py   # Rotating file logger for Graph API calls
+│       ├── tools/              # One module per Graph domain
+│       │   ├── users.py        # /users endpoint
+│       │   ├── devices.py      # /deviceManagement/managedDevices
+│       │   ├── groups.py       # /groups and /groups/{id}/members
+│       │   ├── signin.py       # /auditLogs/signIns
+│       │   ├── compliance.py   # /deviceManagement/deviceCompliancePolicies + deviceConfigurations
+│       │   ├── policies.py     # /identity/conditionalAccess/policies
+│       │   └── apps.py         # /deviceAppManagement/mobileApps
 │       ├── resources/
-│       │   └── info.py         # permissions, server capabilities
+│       │   └── info.py         # MCP resources (permissions, capabilities)
 │       └── prompts/
-│           └── workflows.py    # investigation & audit prompts
-└── .env                        # not committed — Azure credentials
+│           └── workflows.py    # MCP workflow prompts
+└── .env                        # Not committed — Azure credentials
 ```
 
-## API Request Logging
+## Dependencies
 
-All Graph API calls are logged to a rotating log file (`api_requests.log` by default). Each entry includes:
-
-- Timestamp (UTC)
-- Operation name and endpoint
-- Request parameters
-- Response summary or error
-- Duration in milliseconds
-
-The log file rotates at 5 MB with 3 backups retained. Override the path with the `LOG_FILE_PATH` environment variable.
+| Package | Purpose |
+|---------|---------|
+| `msgraph-sdk` >=1.53.0 | Microsoft Graph Python SDK (Kiota-generated, same API surface as .NET SDK) |
+| `azure-identity` >=1.25.1 | Azure authentication (MSAL-backed, mirrors .NET `Azure.Identity`) |
+| `mcp[cli]` >=1.26.0 | Model Context Protocol server framework |
+| `httpx` >=0.28.1 | Async HTTP transport |
+| `python-dotenv` >=1.2.1 | Environment configuration |

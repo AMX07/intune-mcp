@@ -10,7 +10,8 @@ mcp = FastMCP(
     "intune",
     instructions=(
         "Read-only MCP server for Microsoft Intune and Entra ID. "
-        "Provides user search, device inventory, group membership, sign-in logs, "
+        "Provides user search, device lookup by name, device inventory, "
+        "detected/installed app discovery, group membership, sign-in logs, "
         "and compliance data via Microsoft Graph API. All operations are read-only."
     ),
 )
